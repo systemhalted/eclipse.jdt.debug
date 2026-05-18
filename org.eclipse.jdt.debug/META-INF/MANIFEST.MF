@@ -10,7 +10,7 @@ Bundle-Localization: plugin
 Export-Package: org.eclipse.jdi,
  org.eclipse.jdi.hcr,
  org.eclipse.jdi.internal;x-friends:="org.eclipse.jdt.debug.ui",
- org.eclipse.jdi.internal.connect;x-friends:="org.eclipse.jdt.debug.ui",
+ org.eclipse.jdi.internal.connect;x-friends:="org.eclipse.jdt.debug.ui,org.eclipse.jdt.debug.tests",
  org.eclipse.jdi.internal.event;x-friends:="org.eclipse.jdt.debug.ui",
  org.eclipse.jdi.internal.jdwp;x-friends:="org.eclipse.jdt.debug.ui",
  org.eclipse.jdi.internal.request;x-friends:="org.eclipse.jdt.debug.ui",

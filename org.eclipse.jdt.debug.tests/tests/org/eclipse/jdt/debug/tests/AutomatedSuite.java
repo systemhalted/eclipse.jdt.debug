@@ -16,6 +16,7 @@
 package org.eclipse.jdt.debug.tests;
 
 import org.eclipse.core.runtime.Platform;
+import org.eclipse.jdi.internal.connect.SocketLaunchingConnectorImplTests;
 import org.eclipse.jdt.debug.test.stepping.ForceReturnTests;
 import org.eclipse.jdt.debug.test.stepping.StatementSteppingTests;
 import org.eclipse.jdt.debug.test.stepping.StepFilterTests;
@@ -333,6 +334,7 @@ public class AutomatedSuite extends DebugSuite {
 	// JDWP tests
 		addTest(new TestSuite(JDWPTests.class));
 		addTest(new TestSuite(MultipleConnectionsTest.class));
+		addTest(new TestSuite(SocketLaunchingConnectorImplTests.class));
 	// Refresh state tests
 		addTest(new TestSuite(RefreshStateTests.class));
 

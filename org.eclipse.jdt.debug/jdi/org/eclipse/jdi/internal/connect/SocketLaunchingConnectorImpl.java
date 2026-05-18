@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2000, 2022 IBM Corporation and others.
+ * Copyright (c) 2000, 2026 IBM Corporation and others.
  *
  * This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
@@ -13,6 +13,7 @@
  *     Ivan Popov - Bug 184211: JDI connectors throw NullPointerException if used separately
  *     			from Eclipse
  *     Microsoft Corporation - supports virtual threads
+ *     Palak Mathur - issue #952, modern JPDA flags
  *******************************************************************************/
 package org.eclipse.jdi.internal.connect;
 
@@ -20,6 +21,9 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -200,12 +204,8 @@ public class SocketLaunchingConnectorImpl extends ConnectorImpl implements
 		// String for Executable.
 		String execString = fHome + File.separatorChar + "bin" + File.separatorChar + fLauncher; //$NON-NLS-1$
 
-		// Add Debug options.
-		execString += " -Xdebug -Xnoagent -Djava.compiler=NONE"; //$NON-NLS-1$
-		execString += " -Xrunjdwp:transport=dt_socket,address=" + address + ",server=n,suspend=" + (fSuspend ? "y" : "n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-		if (fIncludeVirtualThreads) { // The default value is 'n', add it only when explicitly enabled.
-			execString += ",includevirtualthreads=y"; //$NON-NLS-1$
-		}
+		// Add Debug options. See debugArgs() for version-gating rationale.
+		execString += debugArgs(getTargetJavaVersion(fHome), address, fSuspend, fIncludeVirtualThreads);
 
 		// Add User specified options.
 		if (fOptions != null) {
@@ -249,4 +249,83 @@ public class SocketLaunchingConnectorImpl extends ConnectorImpl implements
 		}
 		return -1;
 	}
+
+	/**
+	 * Builds the debug-related portion of the launcher command for a target
+	 * JVM of the given version. Mirrors {@code StandardVMDebugger#runVMArguments}
+	 * in {@code org.eclipse.jdt.launching}, but lives here because
+	 * {@code org.eclipse.jdt.debug.jdi} must not depend on that bundle.
+	 * <p>
+	 * When {@code version} is {@code 0d} (target JDK's release file could not
+	 * be parsed), the modern {@code -agentlib:jdwp=} form is used. This is the
+	 * safe default: {@code -agentlib:jdwp=} is supported on every JDK &ge; 5,
+	 * and emitting the legacy {@code -Xnoagent} on a JDK &ge; 23 would cause
+	 * the debuggee to fail with {@code Unrecognized option: -Xnoagent}
+	 * (see JDK-8312072).
+	 *
+	 * @noreference This method is not API; visibility is {@code public} only
+	 *              to allow tests in a sibling bundle (which has a separate
+	 *              OSGi class loader) to invoke it. The enclosing package is
+	 *              {@code x-friends}-restricted in {@code MANIFEST.MF}.
+	 */
+	public static String debugArgs(double version, String address, boolean suspend, boolean includeVirtualThreads) {
+		StringBuilder sb = new StringBuilder();
+		if (version > 0d && version < 1.4d) {
+			sb.append(" -Djava.compiler=NONE"); //$NON-NLS-1$
+		}
+		if (version > 0d && version < 1.5d) {
+			sb.append(" -Xdebug -Xnoagent"); //$NON-NLS-1$
+			sb.append(" -Xrunjdwp:transport=dt_socket,address=").append(address) //$NON-NLS-1$
+					.append(",server=n,suspend=").append(suspend ? "y" : "n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+		} else {
+			sb.append(" -agentlib:jdwp=transport=dt_socket,address=").append(address) //$NON-NLS-1$
+					.append(",server=n,suspend=").append(suspend ? "y" : "n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+		}
+		if (includeVirtualThreads) {
+			sb.append(",includevirtualthreads=y"); //$NON-NLS-1$
+		}
+		return sb.toString();
+	}
+
+	/**
+	 * Best-effort parse of {@code JAVA_VERSION} from {@code <home>/release}
+	 * (JEP 220, JDK 9+). Returns {@code 0d} when the file is absent or
+	 * unparseable, signalling "unknown" to the caller. The caller treats
+	 * unknown as modern (&ge; 1.5), which is correct for any JDK actually
+	 * shipping the JDI launching connector today.
+	 *
+	 * @noreference This method is not API; visibility is {@code public} only
+	 *              to allow tests in a sibling bundle to invoke it. The
+	 *              enclosing package is {@code x-friends}-restricted.
+	 */
+	public static double getTargetJavaVersion(String home) {
+		if (home == null) {
+			return 0d;
+		}
+		Path release = new File(home, "release").toPath(); //$NON-NLS-1$
+		try {
+			for (String line : Files.readAllLines(release, StandardCharsets.UTF_8)) {
+				if (line.startsWith("JAVA_VERSION=")) { //$NON-NLS-1$
+					String value = line.substring("JAVA_VERSION=".length()).trim(); //$NON-NLS-1$
+					if (value.startsWith("\"") && value.endsWith("\"") && value.length() >= 2) { //$NON-NLS-1$ //$NON-NLS-2$
+						value = value.substring(1, value.length() - 1);
+					}
+					int firstDot = value.indexOf('.');
+					int secondDot = firstDot >= 0 ? value.indexOf('.', firstDot + 1) : -1;
+					try {
+						if (secondDot > firstDot) {
+							return Double.parseDouble(value.substring(0, secondDot));
+						}
+						return Double.parseDouble(value);
+					} catch (NumberFormatException e) {
+						return 0d;
+					}
+				}
+			}
+		} catch (IOException e) {
+			// Fall through to 0d.
+		}
+		return 0d;
+	}
+
 }
